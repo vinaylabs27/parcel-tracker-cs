@@ -1,0 +1,4 @@
+# (c) vinaylabs.com | Vinay | Licensed to enrolled Udemy students for personal study only | Not for redistribution
+# Old pins on purpose: Section 4 scans them. They still run on current Python images.
+flask==3.0.0
+werkzeug==3.0.0
