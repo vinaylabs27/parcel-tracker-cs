@@ -1,6 +1,7 @@
 # (c) vinaylabs.com | Vinay | Licensed to enrolled Udemy students for personal study only | Not for redistribution
-# LAB 07.01 starting pipeline: build, scan, push, sign keylessly.
-# Save as .github/workflows/build.yml. LAB 07.02 pins every action by commit SHA.
+# LAB 07.02 final pipeline: every action pinned to a full commit SHA (tag kept as a comment),
+# read-only by default, write permissions only in the publish job, build provenance attested.
+# Replaces .github/workflows/build.yml from LAB 07.01. SHAs looked up on 26 Dec 2026.
 name: build-sign
 
 on:
@@ -8,36 +9,31 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Only what this job needs: read the code, push to GHCR, request an OIDC token for signing.
+# Default for every job: read the code, nothing else.
 permissions:
   contents: read
-  packages: write
-  id-token: write
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
-  build-scan-sign:
+  scan:
+    # No secrets and no write permissions: a poisoned scanner here has nothing to steal.
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
-      - name: Check out the code
-        uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4.4.1
-
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build for scanning (stays on the runner)
-        uses: docker/build-push-action@v7.4.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
           tags: parcel-tracker-cs:scan
-
-      # The scanner is pinned by SHA from day one (trivy-action v0.36.0, a release after the
-      # March 2026 compromise, CVE-2026-33634). The Trivy binary itself is pinned too.
+          cache-to: type=gha,mode=max
       - name: Scan, fail on fixable CRITICAL findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -47,27 +43,46 @@ jobs:
           exit-code: '1'
           version: v0.77.0
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v4.8.0
+  publish:
+    needs: scan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write      # push to GHCR
+      id-token: write      # OIDC token for keyless signing and attestation
+      attestations: write  # store the provenance attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Push (reuses the layers built above)
+      - name: Push (layers come from the scan job's cache)
         id: push
-        uses: docker/build-push-action@v7.4.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
           tags: ${{ env.IMAGE }}:${{ github.sha }}
-
-      - name: Install Cosign
-        uses: sigstore/cosign-installer@v4.1.4
+          cache-from: type=gha
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.7
-
       - name: Sign the pushed digest keylessly
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: cosign sign --yes "${IMAGE}@${DIGEST}"
+      # actions/attest v4 is what attest-build-provenance v4 wraps; with no predicate
+      # input it creates SLSA build provenance.
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false  # storage records need an organization-owned repository

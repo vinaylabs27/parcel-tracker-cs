@@ -1,0 +1,11 @@
+# (c) vinaylabs.com | Vinay | Licensed to enrolled Udemy students for personal study only | Not for redistribution
+# Save as .github/dependabot.yml. Dependabot moves the SHA pins forward through pull requests
+# you review; the cooldown waits 7 days before proposing a brand-new release.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
